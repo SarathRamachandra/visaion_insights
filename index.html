@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Vision Insights – Session Replay + LLM</title>
+
+  <!-- rrweb player -->
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/rrweb-player@latest/dist/style.css"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/rrweb-player@latest/dist/index.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+
+  <style>
+/* ========== GLOBAL ========== */
+:root {
+  --bg-main: #f4f6f9;
+  --bg-card: #ffffff;
+  --border-soft: #e6e8eb;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --accent: #2563eb;
+  --success: #059669;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+/* ========== LAYOUT ========== */
+#app {
+  display: flex;
+  height: 100vh;
+}
+
+/* ========== LEFT PANEL (PLAYER) ========== */
+#left {
+  width: 60%;
+  background: #ffffff;
+  border-right: 1px solid var(--border-soft);
+  padding: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+#left h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+#player {
+  flex: 1;
+  width: 100%;
+  background: #ffffff;
+}
+
+/* ========== BUTTONS ========== */
+button {
+  background: var(--accent);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-right: 6px;
+  transition: background 0.15s ease;
+}
+
+button:hover {
+  background: #1e40af;
+}
+
+/* ========== RIGHT PANEL ========== */
+#right {
+  width: 40%;
+  padding: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+/* ========== CARDS ========== */
+.panel {
+  background: var(--bg-card);
+  border-radius: 12px;
+  border: 1px solid var(--border-soft);
+  box-shadow:
+    0 1px 2px rgba(0,0,0,0.04),
+    0 8px 24px rgba(0,0,0,0.06);
+  padding: 14px;
+  overflow: auto;
+}
+
+/* Card headers */
+.panel h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Icons */
+#trimmedPanel h3::before { content: "🧩"; }
+#llmPanel h3::before { content: "🧠"; }
+#tokenPanel h3::before { content: "💰"; }
+
+/* Heights */
+#trimmedPanel {
+  flex: 0 0 40%;
+}
+#llmPanel {
+  flex: 1;
+}
+
+/* ========== TRIMMED EVENTS ========== */
+#trimmedOutput {
+  font-family: "JetBrains Mono", "SF Mono", Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  background: #f9fafb;
+  color: #334155;
+  padding: 10px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
+/* Collapsible */
+details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+/* ========== LLM OUTPUT ========== */
+#llmOutput {
+  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  border: 1px solid #fde68a;
+  border-left: 4px solid #f59e0b;
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: #1f2937;
+  white-space: pre-wrap;
+}
+
+#llmOutput p {
+  margin: 0 0 10px;
+}
+
+/* ========== TOKEN / COST PANEL ========== */
+#tokenPanel {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, #ecfdf5, #f0f9ff);
+  font-size: 12.5px;
+  color: #064e3b;
+  border-radius: 10px;
+  border: 1px solid #d1fae5;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+}
+
+#tokenPanel h3 {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+#tokenPanel div {
+  margin-bottom: 4px;
+}
+
+#tokenPanel hr {
+  border: none;
+  border-top: 1px dashed #a7f3d0;
+  margin: 8px 0;
+}
+
+#tokenPanel b {
+  color: #065f46;
+}
+
+/* Highlight total cost */
+#tokenPanel span {
+  font-weight: 600;
+  color: var(--success);
+}
+  </style>
+</head>
+
+<body>
+
+<div id="app">
+  <!-- LEFT -->
+  <div id="left">
+    <h3>Session Replay</h3>
+    <button onclick="playSession()">▶ Play Session</button>
+    <button onclick="runAnalysis()">🧠 Run LLM Analysis</button>
+    <div id="player"></div>
+
+    <div id="tokenPanel" class="panel">
+      <h3>Token Usage</h3>
+      <div id="tokenUsage"></div>
+    </div>
+  </div>
+
+  <!-- RIGHT -->
+  <div id="right">
+    <div id="trimmedPanel" class="panel">
+      <h3>Trimmed Events Sent to LLM</h3>
+      <div id="trimmedOutput"></div>
+    </div>
+
+    <div id="llmPanel" class="panel">
+      <h3>LLM Summary</h3>
+      <div id="llmOutput"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let events = [];
+  let playerInstance = null;
+
+  /*********************************************************
+   * LOAD RRWEB EVENTS (UNCHANGED FROM OLD WORKING FLOW)
+   *********************************************************/
+  async function loadSessionEvents() {
+    const all = [];
+    const res = await fetch("http://localhost:<PORT>/sessionReplayRecords/");
+    const html = await res.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+
+    const files = [...doc.querySelectorAll("a")]
+      .map(a => a.getAttribute("href"))
+      .filter(h => h && h.endsWith(".gz"));
+
+    for (const f of files) {
+      const buf = await (await fetch(
+        `http://localhost:<PORT>/sessionReplayRecords/${f}`
+      )).arrayBuffer();
+
+      const json = pako.ungzip(new Uint8Array(buf), { to: "string" });
+      all.push(...JSON.parse(json));
+    }
+
+    return all.sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  /*********************************************************
+   * PLAY SESSION – OLD PLAYER BEHAVIOR
+   *********************************************************/
+  async function playSession() {
+    if (!events.length) {
+      events = await loadSessionEvents();
+    }
+
+    document.getElementById("player").innerHTML = "";
+
+    playerInstance = new rrwebPlayer({
+      target: document.getElementById("player"),
+      props: {
+        events,
+        showController: true
+      }
+    });
+  }
+
+/* ============================================================
+   BASIC FILTERS — NO INTERPRETATION
+============================================================ */
+
+function isOnlyMasked(text) {
+  return typeof text === "string" && /^[\s*]+$/.test(text.trim());
+}
+
+function isInternalPlaceholder(text) {
+  return typeof text === "string" && /^[A-Z_]{5,}$/.test(text.trim());
+}
+
+function isJunkUiText(text) {
+  if (!text) return true;
+  const t = text.trim().toLowerCase();
+  if (t.length <= 2) return true;
+  if (/^[,.;:&]+$/.test(t)) return true;
+  if (/^(and|or|the|of|to|by|for)$/.test(t)) return true;
+
+  // Boilerplate noise (still structural trimming, not semantics)
+  if (
+    ["recaptcha","google","terms","privacy","policy",
+     "conditions","statement","service","platform is protected"]
+    .some(k => t.includes(k))
+  ) return true;
+
+  return false;
+}
+
+/* ============================================================
+   PRUNE NULL / EMPTY FIELDS (STRUCTURAL HYGIENE)
+============================================================ */
+
+function pruneNulls(obj) {
+  if (!obj || typeof obj !== "object") return null;
+
+  const cleaned = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === null || v === undefined) continue;
+    if (typeof v === "string" && v.trim() === "") continue;
+    if (typeof v === "object" && v && Object.keys(v).length === 0) continue;
+    cleaned[k] = v;
+  }
+  return Object.keys(cleaned).length ? cleaned : null;
+}
+
+/* ============================================================
+   NODE LABEL EXTRACTION (UI-FAITHFUL)
+============================================================ */
+
+function extractNodeLabel(node) {
+  if (!node) return null;
+
+  if (node.textContent && node.textContent.trim()) {
+    return node.textContent.trim();
+  }
+
+  const attrs = node.attributes || {};
+
+  // input[type=submit|button] labels live in value often
+  if (node.tagName === "input") {
+    if (attrs.value) return String(attrs.value).trim();
+    if (attrs["aria-label"]) return String(attrs["aria-label"]).trim();
+    if (attrs.title) return String(attrs.title).trim();
+  }
+
+  if (node.tagName === "button") {
+    if (attrs["aria-label"]) return String(attrs["aria-label"]).trim();
+    if (attrs.title) return String(attrs.title).trim();
+  }
+
+  return null;
+}
+
+/* ============================================================
+   FULL SNAPSHOT WALKER (KEY FIX)
+============================================================ */
+
+function walkFullSnapshot(node, parentId, nodeInfoMap, nodeTextMap, nodeParentMap) {
+  if (!node || node.id == null) return;
+
+  if (parentId != null) nodeParentMap.set(node.id, parentId);
+
+  const attrs = node.attributes || {};
+  const info = pruneNulls({
+    tag: node.tagName || null,
+    type: attrs.type || null,
+    id: attrs.id || null,
+    name: attrs.name || null,
+    role: attrs.role || null,
+    maxlength: attrs.maxlength || null,
+    placeholder: attrs.placeholder || null
+  });
+
+  if (info) nodeInfoMap.set(node.id, info);
+
+  // Capture visible labels for click resolution
+  const label =
+    (node.textContent && node.textContent.trim()) ? node.textContent.trim() :
+    (attrs.value ? String(attrs.value).trim() : null) ||
+    (attrs["aria-label"] ? String(attrs["aria-label"]).trim() : null) ||
+    (attrs.title ? String(attrs.title).trim() : null);
+
+  if (label && !isOnlyMasked(label) && !isJunkUiText(label) && !isInternalPlaceholder(label)) {
+    nodeTextMap.set(node.id, label);
+  }
+
+  if (node.childNodes?.length) {
+    for (const child of node.childNodes) {
+      walkFullSnapshot(child, node.id, nodeInfoMap, nodeTextMap, nodeParentMap);
+    }
+  }
+}
+
+  /*********************************************************
+   * TRIMMING – STRUCTURAL ONLY (NO INTERPRETATION)
+   *********************************************************/
+  function trimRrwebEvents(events) {
+  const trimmed = [];
+
+  const nodeTextMap = new Map();     // nodeId → visible label/text
+  const nodeParentMap = new Map();   // childId → parentId
+  const nodeInfoMap = new Map();     // nodeId → pruned metadata
+
+  // 1) Parse Full Snapshot first (so inputs have metadata)
+  for (const e of events) {
+    if (e.type === 2 && e.data?.node) {
+      walkFullSnapshot(e.data.node, null, nodeInfoMap, nodeTextMap, nodeParentMap);
+      break;
+    }
+  }
+
+  // 2) Process timeline
+  for (const e of events) {
+    // Drop low-level noise types
+    if (e.type === 4 || e.type === 8) continue;
+
+    const time = new Date(e.timestamp).toLocaleTimeString();
+
+    /* -----------------------------
+       TYPE 2 — REAL CLICKS ONLY
+       (incremental snapshots where source==2)
+    ----------------------------- */
+    if (e.type === 2 && e.data?.source === 2) {
+      let current = e.data.id;
+      let label = null;
+
+      // Walk up to find a meaningful label
+      for (let i = 0; i < 6 && current != null; i++) {
+        if (nodeTextMap.has(current)) {
+          label = nodeTextMap.get(current);
+          break;
+        }
+        current = nodeParentMap.get(current);
+      }
+
+      if (!label) continue;
+      if (isOnlyMasked(label) || isJunkUiText(label) || isInternalPlaceholder(label)) continue;
+
+      const element = nodeInfoMap.get(e.data.id) || null;
+      const clickEvent = pruneNulls({
+        time,
+        kind: "click",
+        text: label,
+        element: element || undefined
+      });
+
+      // pruneNulls returns null only if everything was removed (won't happen here)
+      if (clickEvent) trimmed.push(clickEvent);
+      continue;
+    }
+
+    /* -----------------------------
+       TYPE 3 — UI MUTATIONS
+    ----------------------------- */
+    if (e.type === 3 && e.data) {
+
+      // INPUT (no semantics; DROP if no structural context)
+      if (e.data.source === 5) {
+        const element = nodeInfoMap.get(e.data.id) || null;
+
+        // If we cannot attach *any* useful element metadata, drop the input.
+        if (!element || Object.keys(element).length === 0) continue;
+
+        const inputEvent = pruneNulls({
+          time,
+          kind: "input",
+          value: "[entered]",
+          element
+        });
+
+        if (inputEvent) trimmed.push(inputEvent);
+        continue;
+      }
+
+      // TEXT MUTATIONS
+      if (e.data.texts?.length) {
+        for (const t of e.data.texts) {
+          const text = t.value?.trim();
+          if (!text) continue;
+          if (isOnlyMasked(text) || isJunkUiText(text) || isInternalPlaceholder(text)) continue;
+
+          if (t.id != null) nodeTextMap.set(t.id, text);
+
+          trimmed.push({ time, kind: "ui_text", text });
+        }
+      }
+
+      // NODE ADDS (for dynamically created elements)
+      if (e.data.adds?.length) {
+        for (const add of e.data.adds) {
+          const node = add.node;
+          if (!node || add.id == null) continue;
+
+          if (add.parentId != null) nodeParentMap.set(add.id, add.parentId);
+
+          const attrs = node.attributes || {};
+          const info = pruneNulls({
+            tag: node.tagName || null,
+            type: attrs.type || null,
+            id: attrs.id || null,
+            name: attrs.name || null,
+            role: attrs.role || null,
+            maxlength: attrs.maxlength || null,
+            placeholder: attrs.placeholder || null
+          });
+          if (info) nodeInfoMap.set(add.id, info);
+
+          const label = extractNodeLabel(node);
+          if (!label) continue;
+          if (isOnlyMasked(label) || isJunkUiText(label) || isInternalPlaceholder(label)) continue;
+
+          nodeTextMap.set(add.id, label);
+          trimmed.push({ time, kind: "ui_text", text: label });
+        }
+      }
+    }
+
+    /* -----------------------------
+       NAVIGATION
+    ----------------------------- */
+    if (e.type === 0 && e.data?.href) {
+      trimmed.push({
+        time,
+        kind: "navigation",
+        url: e.data.href
+      });
+    }
+  }
+
+  return trimmed;
+}
+
+  /*********************************************************
+   * LLM
+   *********************************************************/
+  function buildPrompt(data) {
+    return `
+You are analyzing a user's session journey based on trimmed UI events.
+
+Important interpretation rules:
+- Some events represent system-generated actions (e.g., Google reCAPTCHA).
+- These system events are hidden from the user and are not user interactions.
+- Do NOT describe system events as user typing or clicking.
+- Focus on what the user was trying to do and what they experienced on screen.
+- Mention them as the system is infering the data based on the hidden contents in the DOM.
+
+User-visible events include:
+- Navigation
+- Visible text on the screen
+- Button clicks
+- User-entered inputs such as email, password, OTP, or payment details, CAPTCHA
+
+System events may include:
+- Hidden security checks
+- CAPTCHA verification
+- Background validations
+
+Do NOT mention DOM, rrweb, masking, or asterisks.
+Describe the user's actions and the outcome in plain language.
+
+Provide a clear summary of:
+- The user's goal
+- Their actions
+- Any errors or blocks they encountered
+- Whether the task succeeded or failed
+- Where friction or churn risk occurred
+- login attempts
+- OTP verification
+- retries and waiting
+- payment transactions
+- user selection of items into cart
+- amount selected for the payment of any item in e commerce or flight ticket
+- booking of flights or purchasing any item
+
+Avoid unnecessary step-by-step narration; summarize repeated patterns concisely.
+You are analyzing a user's journey based strictly on visible UI behavior.
+
+UI Events:
+${JSON.stringify(data, null, 2)}
+`;
+  }
+
+  async function runAnalysis() {
+    if (!events.length) {
+      alert("Play the session first");
+      return;
+    }
+
+    const trimmed = trimRrwebEvents(events);
+
+    document.getElementById("trimmedOutput").textContent =
+      JSON.stringify(trimmed, null, 2);
+
+    const API_KEY = "YOUR_API_KEY_HERE"; // <-- REPLACE WITH YOUR API KEY
+    const endpoint =
+      "https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=" +
+      API_KEY;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          { role: "user", parts: [{ text: buildPrompt(trimmed) }] }
+        ]
+      })
+    });
+
+    const json = await res.json();
+
+    document.getElementById("llmOutput").textContent =
+      json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+
+    const usage = json.usageMetadata; // Gemini field
+    console.log("usage=",usage);
+    const costEstimate = estimateGeminiCost(usage);
+    console.log("costEstimate=",costEstimate);
+    renderCost(costEstimate);
+  }
+
+  function estimateGeminiCost(tokenUsage) {
+  if (!tokenUsage) return null;
+  const GEMINI_PROMPT_COST_PER_1K = 0.000125;
+  const GEMINI_OUTPUT_COST_PER_1K = 0.000375;
+
+  const promptTokens = tokenUsage.promptTokenCount || 0;
+  const outputTokens =
+    (tokenUsage.candidatesTokenCount || 0) +
+    (tokenUsage.thoughtsTokenCount || 0);
+
+  const promptCost =
+    (promptTokens / 1000) * GEMINI_PROMPT_COST_PER_1K;
+  const outputCost =
+    (outputTokens / 1000) * GEMINI_OUTPUT_COST_PER_1K;
+
+  const totalCost = promptCost + outputCost;
+
+  return {
+    promptTokens,
+    outputTokens,
+    totalTokens: tokenUsage.totalTokenCount || (promptTokens + outputTokens),
+    promptCost,
+    outputCost,
+    totalCost
+  };
+}
+
+function renderCost(cost) {
+  if (!cost) return;
+
+  const el = document.getElementById("tokenUsage");
+  el.innerHTML = `
+    <h4>Estimated LLM Cost</h4>
+    <div><b>Prompt tokens:</b> ${cost.promptTokens}</div>
+    <div><b>Output + reasoning tokens:</b> ${cost.outputTokens}</div>
+    <div><b>Total tokens:</b> ${cost.totalTokens}</div>
+    <hr />
+    <div><b>Prompt cost:</b> $${cost.promptCost.toFixed(6)}</div>
+    <div><b>Output cost:</b> $${cost.outputCost.toFixed(6)}</div>
+    <div style="margin-top:6px;">
+      <b>Total estimated cost:</b>
+      <span style="color:#0a7;">$${cost.totalCost.toFixed(4)}</span>
+    </div>
+    <div style="margin-top:6px; font-size:12px; color:#666;">
+      (Approximate Gemini Pro pricing, estimation only)
+    </div>
+  `;
+}
+
+
+</script>
+
+</body>
+</html>
